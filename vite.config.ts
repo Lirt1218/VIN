@@ -13,7 +13,9 @@ function standalonePage(): Plugin {
     const template = readFileSync(path.resolve(import.meta.dirname, 'src/standalone/template.html'), 'utf8');
     const jszip = readFileSync(require.resolve('jszip/dist/jszip.min.js'), 'utf8');
     const safeScript = jszip.replace(/<\/script/gi, '<\\/script');
-    return template.replace('<!-- VIN_JSZIP -->', () => '<script>' + safeScript + '</script>');
+    const css = readFileSync(path.resolve(import.meta.dirname, 'src/workbench.css'), 'utf8');
+    return template.replace('<!-- VIN_JSZIP -->', () => '<script>' + safeScript + '</script>')
+      .replace('<!-- VIN_CSS -->', () => '<style>' + css + '</style>');
   };
   return {
     name: 'vin-standalone',

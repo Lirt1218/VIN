@@ -29,74 +29,21 @@ export const ImageModal: React.FC<ImageModalProps> = ({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-4 select-none"
-      onClick={onClose}
-    >
-      {/* 顶部控制栏 */}
-      <div
-        className="absolute top-4 left-1/2 -translate-x-1/2 flex items-center gap-2 bg-slate-900 text-slate-100 px-4 py-2 rounded-md border border-slate-700 shadow-lg z-20 text-xs"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <span className="font-mono text-slate-300 mr-2 max-w-[200px] truncate">
-          {vin || title}
-        </span>
-        <button
-          type="button"
-          onClick={handleZoomIn}
-          className="px-2 py-1 bg-slate-800 hover:bg-slate-700 rounded-sm transition"
-        >
-          放大
-        </button>
-        <button
-          type="button"
-          onClick={handleZoomOut}
-          className="px-2 py-1 bg-slate-800 hover:bg-slate-700 rounded-sm transition"
-        >
-          缩小
-        </button>
-        <button
-          type="button"
-          onClick={handleRotate}
-          className="px-2 py-1 bg-slate-800 hover:bg-slate-700 rounded-sm transition"
-        >
-          旋转
-        </button>
-        <button
-          type="button"
-          onClick={handleReset}
-          className="px-2 py-1 bg-slate-800 hover:bg-slate-700 rounded-sm transition"
-        >
-          还原
-        </button>
-        <button
-          type="button"
-          onClick={onClose}
-          className="px-2 py-1 bg-slate-800 hover:bg-rose-900/60 text-slate-300 hover:text-rose-200 rounded-sm transition ml-1"
-        >
-          关闭
-        </button>
+    <div className="modal show" role="dialog" aria-modal="true" aria-label="照片检视" onClick={onClose}>
+      <div className="modal-top" onClick={e => e.stopPropagation()}>
+        <span className="caption mono" title={vin || title}>{vin || title}</span>
+        <div className="row">
+          <button type="button" className="control" onClick={handleZoomIn}>放大</button>
+          <button type="button" className="control" onClick={handleZoomOut}>缩小</button>
+          <button type="button" className="control" onClick={handleRotate}>旋转</button>
+          <button type="button" className="control" onClick={handleReset}>还原</button>
+          <button type="button" className="control" onClick={onClose}>关闭</button>
+        </div>
       </div>
-
-      {/* 图片展示区 */}
-      <div
-        className="relative max-w-full max-h-[85vh] overflow-hidden flex items-center justify-center"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <img
-          src={imageUrl}
-          alt={title}
-          style={{
-            transform: `scale(${scale}) rotate(${rotation}deg)`,
-            transition: 'transform 0.15s ease-out',
-          }}
-          className="max-h-[85vh] max-w-[90vw] object-contain rounded-md shadow-2xl"
-        />
+      <div className="modal-content" onClick={e => e.stopPropagation()}>
+        <img src={imageUrl} alt={title} style={{transform: `scale(${scale}) rotate(${rotation}deg)`}} onDoubleClick={handleZoomIn} />
       </div>
-
-      <div className="absolute bottom-4 left-1/2 -translate-x-1/2 text-xs text-slate-400 bg-slate-900/80 px-3 py-1 rounded-md pointer-events-none border border-slate-800">
-        双击或使用上方按钮缩放图片，点击空白区域关闭
-      </div>
+      <p className="caption">双击图片或使用按键检视 · 点击空白关闭</p>
     </div>
   );
 };

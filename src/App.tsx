@@ -197,36 +197,36 @@ export default function App() {
       canvas.height = 600;
       const ctx = canvas.getContext('2d');
       if (ctx) {
-        ctx.fillStyle = '#0f172a';
+        ctx.fillStyle = '#242a2c';
         ctx.fillRect(0, 0, 900, 600);
 
-        ctx.strokeStyle = '#334155';
+        ctx.strokeStyle = '#575f61';
         ctx.lineWidth = 4;
         ctx.strokeRect(30, 30, 840, 540);
 
-        ctx.fillStyle = '#f8fafc';
+        ctx.fillStyle = '#efeee5';
         ctx.font = 'bold 28px sans-serif';
         ctx.fillText('VEHICLE IDENTIFICATION PLATE / 车辆铭牌', 60, 90);
 
         ctx.font = '20px sans-serif';
-        ctx.fillStyle = '#94a3b8';
+        ctx.fillStyle = '#aab3b2';
         ctx.fillText(`标的说明: ${sample.label}`, 60, 160);
         ctx.fillText('出厂日期: 2024-05-18    制造代码: PASSENGER-CAR-CORP', 60, 210);
 
-        ctx.fillStyle = '#1e293b';
+        ctx.fillStyle = '#282e30';
         ctx.fillRect(60, 260, 780, 140);
-        ctx.strokeStyle = '#475569';
+        ctx.strokeStyle = '#716247';
         ctx.strokeRect(60, 260, 780, 140);
 
-        ctx.fillStyle = '#94a3b8';
+        ctx.fillStyle = '#aab3b2';
         ctx.font = '16px sans-serif';
         ctx.fillText('VIN 码', 80, 295);
 
-        ctx.fillStyle = '#ffffff';
+        ctx.fillStyle = '#f2d7a6';
         ctx.font = 'bold 40px "Courier New", monospace';
         ctx.fillText(sample.vin, 80, 355);
 
-        ctx.fillStyle = '#64748b';
+        ctx.fillStyle = '#aab3b2';
         ctx.font = '15px sans-serif';
         ctx.fillText('本地测试画布渲染图像，用于功能验收', 60, 480);
       }
@@ -405,426 +405,120 @@ export default function App() {
     }
   };
 
+  const itemIndices = new Map(items.map((item,index) => [item.id,index]));
+  const tabs = [
+    { id: 'all', label: '全部', count: stats.total },
+    { id: 'valid', label: '校验通过', count: stats.valid },
+    { id: 'warning', label: '校验位不符', count: stats.warning },
+    { id: 'error', label: '格式不合法', count: stats.error },
+  ] as const;
+
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans">
-      {/* 顶部标题与导航 */}
-      <header className="sticky top-0 z-40 bg-slate-900 border-b border-slate-800 px-4 sm:px-6 py-3">
-        <div className="max-w-7xl mx-auto flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2.5">
-              <h1 className="text-base font-semibold text-white tracking-tight">
-                VIN 照片归档工具
-              </h1>
-              <span className="text-[11px] text-slate-400 bg-slate-800 border border-slate-700 px-2 py-0.5 rounded-sm font-mono">
-                纯客户端离线处理
-              </span>
-            </div>
-            <p className="text-xs text-slate-400 mt-0.5">
-              单张照片生成独立 [VIN].zip，压缩包内含 [VIN]/ 目录及照片文件
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2 flex-wrap text-xs">
-            <button
-              type="button"
-              onClick={handleLoadDemoSamples}
-              className="h-8 px-3 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition"
-            >
-              载入示例数据
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowRules(!showRules)}
-              className="h-8 px-3 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition"
-            >
-              校验说明
-            </button>
-
-            <button
-              type="button"
-              onClick={handleExportStandaloneHtml}
-              className="h-8 px-3 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition"
-            >
-              导出独立页面
-            </button>
-
-            <a
-              href={typeof window !== 'undefined' ? window.location.href : '#'}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="h-8 px-3 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition flex items-center justify-center"
-              title="在独立标签页中打开，直接使用原生浏览器下载能力"
-            >
-              新窗口打开
-            </a>
-          </div>
+    <div className="shell">
+      <header className="top">
+        <div>
+          <h1>VIN 照片归档工具</h1>
+          <p className="subtitle">VIN IMAGE ARCHIVE / JPG · PNG · WEBP → ZIP</p>
+        </div>
+        <div className="header-actions">
+          <span className="local-flag">本地处理</span>
+          <button className="control" type="button" onClick={handleLoadDemoSamples}>载入示例数据</button>
+          <button className="control" type="button" onClick={() => setShowRules(!showRules)} aria-pressed={showRules}>校验说明</button>
+          <button className="control" type="button" onClick={handleExportStandaloneHtml}>导出独立页面</button>
+          <a className="control" href={window.location.href} target="_blank" rel="noopener noreferrer">新窗口打开</a>
         </div>
       </header>
 
-      {/* 主工作区 */}
-      <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 space-y-5">
-        {/* 校验说明面板 */}
-        {showRules && (
-          <div className="bg-slate-900 border border-slate-800 rounded-md p-4 text-xs text-slate-300 space-y-3">
-            <div className="flex items-center justify-between font-semibold text-slate-200">
-              <span>ISO 3779 / SAE 车架号 (VIN) 规范说明</span>
-              <button
-                type="button"
-                onClick={() => setShowRules(false)}
-                className="text-slate-400 hover:text-slate-200"
-              >
-                关闭
-              </button>
+      <main className="workspace">
+        <aside className="sidebar" aria-label="导入及归档设置">
+          <section className="section">
+            <h2><span className="section-index">01</span> 导入照片</h2>
+            <div className={`upload-zone${isDragOver ? ' drag-over' : ''}`}
+              onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}
+              onClick={() => fileInputRef.current?.click()}>
+              <h3>点击或拖拽上传照片</h3>
+              <p className="caption">批量选择或粘贴 · JPG、PNG、WebP</p>
+              <div className="upload-buttons" onClick={e => e.stopPropagation()}>
+                <button type="button" className="control primary" onClick={() => fileInputRef.current?.click()}>选择文件</button>
+                <button type="button" className="control" onClick={() => cameraInputRef.current?.click()}>拍照上传</button>
+              </div>
+              <input ref={fileInputRef} type="file" multiple accept="image/jpeg,image/png,image/webp,image/jpg" onClick={e => e.stopPropagation()}
+                onChange={e => { if (e.target.files) { processFiles(e.target.files); e.target.value = ''; } }} />
+              <input ref={cameraInputRef} type="file" accept="image/*" capture="environment" onClick={e => e.stopPropagation()}
+                onChange={e => { if (e.target.files) { processFiles(e.target.files); e.target.value = ''; } }} />
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-slate-300 leading-relaxed">
-              <div className="bg-slate-950/60 p-3 rounded-md border border-slate-800">
-                <div className="text-rose-400 font-semibold mb-1">格式不合法（红色）</div>
-                <p>长度不足或超出 17 位，或者包含规范明确排除的字母 I、O、Q 及特殊符号。该状态禁止打包。</p>
-              </div>
-              <div className="bg-slate-950/60 p-3 rounded-md border border-slate-800">
-                <div className="text-amber-400 font-semibold mb-1">校验位不符，请核对（黄色）</div>
-                <p>长度与字符均符合规范，但第 9 位与加权模 11 算法计算结果不一致。该状态支持使用橙色按钮仍然打包，亦可手动修正。</p>
-              </div>
-              <div className="bg-slate-950/60 p-3 rounded-md border border-slate-800">
-                <div className="text-emerald-400 font-semibold mb-1">校验通过（绿色）</div>
-                <p>长度、字符集与加权模 11 校验位匹配，可正常打包。部分地区并不强制使用该算法；校验位不能证明车辆身份。</p>
-              </div>
+          </section>
+          <section className="section">
+            <h2><span className="section-index">02</span> 批量归档</h2>
+            <div className="archive-actions">
+              <button type="button" className="control primary" disabled={!stats.packableCount || isPackingAll} onClick={handlePackAllIndividually}
+                title="为每个有效项目生成独立压缩包">打包全部有效项 ({stats.packableCount})</button>
+              <button type="button" className="control" disabled={!stats.packableCount || isPackingAll} onClick={handlePackConsolidatedZip}
+                title="将所有有效图片按 VIN 分目录整合为一个 ZIP">生成汇总归档包</button>
+              <button type="button" className="control warning-control" disabled={!stats.warning || isPackingAll} onClick={handleFixAllWarnings}>修正全部校验位 ({stats.warning})</button>
+              <button type="button" className="control danger-control" disabled={!stats.total || isPackingAll} onClick={handleClearAll}>清空列表</button>
             </div>
+            <p className="caption archive-note">照片按 VIN 命名、分目录。校验位不符仍可打包；格式错误不参与归档。</p>
+          </section>
+          <details className="rules" open={showRules} onToggle={e => setShowRules(e.currentTarget.open)}>
+            <summary>ISO 3779 / SAE 校验说明</summary>
+            <dl className="rules-list">
+              <div><dt className="status-valid">校验通过</dt><dd>17 位格式合法，且第 9 位匹配加权模 11 校验结果。</dd></div>
+              <div><dt className="status-warning">校验位不符</dt><dd>格式合法，但校验位不匹配。可手动核对修正或仍然打包。</dd></div>
+              <div><dt className="status-error">格式不合法</dt><dd>位数不符，或含 I、O、Q 及其他非法字符。</dd></div>
+            </dl>
+            <p>部分地区不强制使用该校验算法；校验位不能证明车辆身份。</p>
+          </details>
+        </aside>
+
+        <section className="registry" aria-label="照片列表">
+          <div className="registry-header"><h2>照片清单</h2><small>{filteredItems.length} / {stats.total} 项 · {formatBytes(items.reduce((sum, item) => sum + item.file.size, 0))}</small></div>
+          <div className="filter-bar">
+            <div className="statsbar" aria-label="按校验状态筛选">
+              {tabs.map(tab => <button key={tab.id} type="button" className={`control status-${tab.id}`} aria-pressed={filterTab === tab.id}
+                onClick={() => setFilterTab(tab.id)}>{tab.label} ({tab.count})</button>)}
+            </div>
+            <input type="search" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} placeholder="搜索 VIN 或文件名..." aria-label="搜索 VIN 或文件名" />
           </div>
-        )}
-
-        {/* 上传区域 */}
-        <div
-          onDragOver={handleDragOver}
-          onDragLeave={handleDragLeave}
-          onDrop={handleDrop}
-          onClick={() => fileInputRef.current?.click()}
-          className={`border border-dashed rounded-md p-8 text-center cursor-pointer transition-colors ${
-            isDragOver
-              ? 'border-blue-500 bg-blue-950/20'
-              : 'border-slate-700 hover:border-slate-500 bg-slate-900/60'
-          }`}
-        >
-          <input
-            ref={fileInputRef}
-            type="file"
-            multiple
-            accept="image/jpeg,image/png,image/webp,image/jpg"
-            className="hidden"
-            onChange={(e) => {
-              if (e.target.files) {
-                processFiles(e.target.files);
-                e.target.value = '';
-              }
-            }}
-          />
-          <input
-            ref={cameraInputRef}
-            type="file"
-            accept="image/*"
-            capture="environment"
-            className="hidden"
-            onChange={(e) => {
-              if (e.target.files) {
-                processFiles(e.target.files);
-                e.target.value = '';
-              }
-            }}
-          />
-
-          <div className="flex flex-col items-center justify-center space-y-2">
-            <h2 className="text-sm font-semibold text-slate-200">
-              点击或拖拽上传照片
-            </h2>
-            <p className="text-xs text-slate-400">
-              支持 JPG、PNG、WebP 格式，支持批量选择，支持剪贴板粘贴
-            </p>
-
-            <div
-              className="flex items-center gap-2 pt-2"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="h-8 px-3 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-md transition"
-              >
-                选择文件
-              </button>
-
-              <button
-                type="button"
-                onClick={() => cameraInputRef.current?.click()}
-                className="h-8 px-3 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold rounded-md border border-slate-700 transition"
-              >
-                拍照上传
-              </button>
+          {packProgress && (
+            <div className="progress" role="status">
+              <div className="row"><span>{packProgress.text}</span><span className="mono">{packProgress.current} / {packProgress.total} ({packProgress.percentage}%)</span></div>
+              <progress value={packProgress.percentage} max={100} aria-label="归档进度" />
             </div>
-          </div>
-        </div>
-
-        {/* 筛选与批量控制 */}
-        {items.length > 0 && (
-          <div className="bg-slate-900 border border-slate-800 rounded-md p-3.5 space-y-3">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-              {/* 状态统计筛选 */}
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setFilterTab('all')}
-                  className={`text-xs h-7 px-2.5 rounded-sm transition ${
-                    filterTab === 'all'
-                      ? 'bg-slate-800 text-white border border-slate-600'
-                      : 'bg-slate-950 text-slate-400 hover:text-slate-200 border border-slate-800'
-                  }`}
-                >
-                  全部 ({stats.total})
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setFilterTab('valid')}
-                  className={`text-xs h-7 px-2.5 rounded-sm transition ${
-                    filterTab === 'valid'
-                      ? 'bg-emerald-950 text-emerald-300 border border-emerald-700'
-                      : 'bg-slate-950 text-emerald-400/90 border border-slate-800 hover:text-emerald-300'
-                  }`}
-                >
-                  校验通过 ({stats.valid})
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setFilterTab('warning')}
-                  className={`text-xs h-7 px-2.5 rounded-sm transition ${
-                    filterTab === 'warning'
-                      ? 'bg-amber-950 text-amber-300 border border-amber-700'
-                      : 'bg-slate-950 text-amber-400/90 border border-slate-800 hover:text-amber-300'
-                  }`}
-                >
-                  校验位不符 ({stats.warning})
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setFilterTab('error')}
-                  className={`text-xs h-7 px-2.5 rounded-sm transition ${
-                    filterTab === 'error'
-                      ? 'bg-rose-950 text-rose-300 border border-rose-700'
-                      : 'bg-slate-950 text-rose-400/90 border border-slate-800 hover:text-rose-300'
-                  }`}
-                >
-                  格式不合法 ({stats.error})
-                </button>
-              </div>
-
-              {/* 搜索 */}
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="搜索 VIN 或文件名..."
-                  className="w-48 h-7 bg-slate-950 border border-slate-700 rounded-sm px-2 text-xs text-white placeholder-slate-500 focus:outline-hidden focus:border-blue-500"
-                />
-              </div>
-            </div>
-
-            {/* 操作控制行 */}
-            <div className="pt-2 border-t border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-              <div className="flex items-center gap-2 flex-wrap">
-                {stats.warning > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleFixAllWarnings}
-                    className="h-8 px-2.5 text-xs bg-amber-950/60 hover:bg-amber-900/60 text-amber-300 border border-amber-700/60 rounded-md transition"
-                  >
-                    修正全部校验位 ({stats.warning})
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={handleClearAll}
-                  className="h-8 px-2.5 text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 rounded-md transition"
-                >
-                  清空列表
-                </button>
-              </div>
-
-              {/* 批量打包按钮 */}
-              <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
-                <button
-                  type="button"
-                  disabled={stats.packableCount === 0 || isPackingAll}
-                  onClick={handlePackAllIndividually}
-                  className={`h-8 px-3 text-xs font-semibold rounded-md transition ${
-                    stats.packableCount > 0 && !isPackingAll
-                      ? 'bg-blue-600 hover:bg-blue-500 text-white'
-                      : 'bg-slate-800 text-slate-500 border border-slate-700 cursor-not-allowed'
-                  }`}
-                  title="为每一个有效项目逐个生成并下载独立的 [VIN].zip"
-                >
-                  打包全部有效项 ({stats.packableCount})
-                </button>
-
-                <button
-                  type="button"
-                  disabled={stats.packableCount === 0 || isPackingAll}
-                  onClick={handlePackConsolidatedZip}
-                  className={`h-8 px-3 text-xs font-semibold rounded-md transition border ${
-                    stats.packableCount > 0 && !isPackingAll
-                      ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-600'
-                      : 'bg-slate-900 text-slate-600 border-slate-800 cursor-not-allowed'
-                  }`}
-                  title="将所有有效项目整合为单个归档压缩文件"
-                >
-                  生成汇总归档包
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* 批量处理进度条 */}
-        {packProgress && (
-          <div className="bg-slate-900 border border-slate-800 rounded-md p-3.5 space-y-2">
-            <div className="flex items-center justify-between text-xs text-slate-300 font-medium">
-              <span>{packProgress.text}</span>
-              <span className="font-mono">
-                {packProgress.current} / {packProgress.total} ({packProgress.percentage}%)
-              </span>
-            </div>
-            <div className="w-full bg-slate-950 rounded-xs h-1.5 overflow-hidden border border-slate-800">
-              <div
-                className="bg-blue-500 h-full transition-all duration-300"
-                style={{ width: `${packProgress.percentage}%` }}
-              />
-            </div>
-          </div>
-        )}
-
-        {/* 卡片列表 */}
-        {items.length === 0 ? (
-          <div className="text-center py-16 px-4 border border-dashed border-slate-800 rounded-md bg-slate-900/30">
-            <h3 className="text-sm font-semibold text-slate-300 mb-1">
-              暂无照片
-            </h3>
-            <p className="text-xs text-slate-500 max-w-md mx-auto mb-4">
-              可上传照片或载入示例数据进行处理
-            </p>
-            <button
-              type="button"
-              onClick={handleLoadDemoSamples}
-              className="h-8 px-3 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-md border border-slate-700 transition"
-            >
-              载入示例数据
-            </button>
-          </div>
-        ) : filteredItems.length === 0 ? (
-          <div className="text-center py-12 px-4 border border-slate-800 rounded-md bg-slate-900/30 text-slate-400 text-xs">
-            无符合筛选条件的项目
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-            {filteredItems.map((item, idx) => (
-              <VinCard
-                key={item.id}
-                item={item}
-                index={idx}
-                onUpdateVin={handleUpdateVin}
-                onRemove={handleRemoveItem}
-                onPreview={(i) => setPreviewId(i.id)}
-                onToast={showToast}
-                onDownloadReady={(res) => setReadyDownload(res)}
-              />
+          )}
+          {filteredItems.length > 0 && <div className="column-head" aria-hidden="true"><span>照片 · 点击检视</span><span>文件与 VIN</span><span>校验 / 操作</span></div>}
+          <div className="cards-grid">
+            {items.length === 0 ? (
+              <div className="empty-state"><h3>暂无照片</h3><p className="caption">从导入区选择照片，或载入三张示例验证归档流程。</p>
+                <button type="button" className="control" onClick={handleLoadDemoSamples}>载入示例数据</button></div>
+            ) : filteredItems.length === 0 ? (
+              <div className="empty-state"><h3>无符合筛选条件的项目</h3><button type="button" className="control" onClick={() => { setFilterTab('all'); setSearchQuery(''); }}>清除筛选</button></div>
+            ) : filteredItems.map(item => (
+              <VinCard key={item.id} item={item} index={itemIndices.get(item.id) ?? 0}
+                onUpdateVin={handleUpdateVin} onRemove={handleRemoveItem}
+                onPreview={i => setPreviewId(i.id)} onToast={showToast} onDownloadReady={setReadyDownload} />
             ))}
           </div>
-        )}
+        </section>
       </main>
+      <footer><span>VIN IMAGE ARCHIVE · ISO 3779</span><span>照片不会上传 · ZIP 在浏览器中生成</span></footer>
 
-      {/* 底部信息栏 */}
-      <footer className="border-t border-slate-800/80 bg-slate-900 py-3 px-4 text-xs text-slate-500">
-        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
-          <span>
-            VIN 照片归档工具 | 客户端本地处理
-          </span>
-          <span className="font-mono text-slate-500">
-            ISO 3779
-          </span>
-        </div>
-      </footer>
+      <ImageModal key={previewItem?.id ?? 'none'} isOpen={Boolean(previewItem)}
+        onClose={() => setPreviewId(null)} imageUrl={previewItem?.previewUrl || ''}
+        title={previewItem?.file.name || ''} vin={previewItem?.vin || ''} />
 
-      {/* 大图检视 */}
-      <ImageModal
-        key={previewItem?.id ?? "none"}
-        isOpen={Boolean(previewItem)}
-        onClose={() => setPreviewId(null)}
-        imageUrl={previewItem?.previewUrl || ''}
-        title={previewItem?.file.name || ''}
-        vin={previewItem?.vin || ''}
-      />
-
-      {/* 文件就绪提示与备用下载链接 */}
       {readyDownload && (
-        <aside
-          aria-label="下载文件浮层"
-          className="fixed bottom-6 right-6 z-50 w-80 bg-slate-900 border border-slate-700 rounded-md shadow-2xl p-4 text-xs space-y-3 text-slate-200"
-        >
-          <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-            <span className="font-semibold text-white">文件已生成</span>
-            <button
-              type="button"
-              onClick={() => setReadyDownload(null)}
-              className="text-slate-400 hover:text-white"
-            >
-              关闭
-            </button>
-          </div>
-          <div className="space-y-1">
-            <div className="font-mono text-white truncate" title={readyDownload.filename}>
-              {readyDownload.filename}
-            </div>
-            <div className="text-slate-400">
-              文件大小: {formatBytes(readyDownload.size)}
-            </div>
-          </div>
-          <div className="flex items-center gap-2 pt-1">
-            <a
-              href={readyDownload.url}
-              download={readyDownload.filename}
-              className="flex-1 h-8 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-md flex items-center justify-center transition"
-            >
-              点击保存文件
-            </a>
-            <a
-              href={readyDownload.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="h-8 px-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 rounded-md flex items-center justify-center transition"
-              title="在浏览器新标签页中打开/保存"
-            >
-              新窗口
-            </a>
+        <aside aria-label="下载文件浮层" className="download-dock">
+          <div className="dock-heading"><strong>文件已生成</strong><button type="button" className="mini-control" onClick={() => setReadyDownload(null)}>关闭</button></div>
+          <div className="dock-filename">{readyDownload.filename}</div>
+          <p className="caption">文件大小: {formatBytes(readyDownload.size)}</p>
+          <div className="row">
+            <a href={readyDownload.url} download={readyDownload.filename} className="control primary">点击保存文件</a>
+            <a href={readyDownload.url} target="_blank" rel="noopener noreferrer" className="control">新窗口</a>
           </div>
         </aside>
       )}
-
-      {/* 提示消息 */}
-      {toast && (
-        <div
-          className={`fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-md shadow-xl text-xs font-semibold text-white transition-opacity ${
-            toast.type === 'error'
-              ? 'bg-rose-700'
-              : toast.type === 'warning'
-              ? 'bg-amber-700'
-              : 'bg-slate-800 border border-slate-700'
-          }`}
-        >
-          {toast.message}
-        </div>
-      )}
+      {toast && <div role="status" className={`toast show ${toast.type}`}>{toast.message}</div>}
     </div>
   );
 }

@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, readFile, readdir, mkdir, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -55,7 +55,7 @@ function cdp(socket) {
 let socket;
 try {
   await until(async () => (await fetch(origin)).ok, 'Vite preview');
-  const debug = await until(() => readFile(path.join(temp, 'profile', 'DevToolsActivePort'), 'utf8'), 'Chrome DevTools');
+  const debug = await until(() => readFile(path.join(temp, 'profile', 'DevToolsActivePort'), 'utf8'), 'Chrome DevTools', 45000);
   const [port, wsPath] = debug.trim().split('\n');
   socket = new WebSocket('ws://127.0.0.1:' + port + wsPath);
   await new Promise((resolve, reject) => {
@@ -72,35 +72,65 @@ try {
   await call('Network.enable');
   await send('Browser.setDownloadBehavior', {behavior:'allow', downloadPath:downloadDir, eventsEnabled:true});
   async function evaluate(expression) {
-    const result = await call('Runtime.evaluate', {expression, returnByValue: true, awaitPromise: true});
+    const result = await call('Runtime.evaluate', {expression, returnByValue: true, awaitPromise: true, userGesture: true});
     if (result.exceptionDetails) throw new Error(result.exceptionDetails.text + ': ' + result.result.description);
     return result.result.value;
   }
   async function waitEval(expression, description) { return until(() => evaluate(expression), description); }
   async function clickText(text) {
-    return evaluate('Array.from(document.querySelectorAll("button")).find(b => b.textContent.trim().startsWith(' + JSON.stringify(text) + ')).click(); true');
+    const point = await evaluate('(() => { const button = [...document.querySelectorAll("button")].find(b => b.textContent.trim().startsWith(' + JSON.stringify(text) + ')); if (!button || button.disabled) throw new Error("Missing or disabled button"); button.scrollIntoView({block:"center"}); const box=button.getBoundingClientRect(); return {x:box.x+box.width/2,y:box.y+box.height/2}; })()');
+    await call('Input.dispatchMouseEvent', {...point,type:'mousePressed',button:'left',clickCount:1});
+    await call('Input.dispatchMouseEvent', {...point,type:'mouseReleased',button:'left',clickCount:1});
+
   }
+  async function viewport(width,height,mobile=false) {
+    await call('Emulation.setDeviceMetricsOverride', {width,height,deviceScaleFactor:1,mobile});
+    await sleep(150);
+    assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'), 'no horizontal viewport overflow');
+  }
+  async function capture(name) {
+    if (!process.env.VIN_SCREENSHOT_DIR) return;
+    await mkdir(process.env.VIN_SCREENSHOT_DIR, {recursive:true});
+    const {data} = await call('Page.captureScreenshot', {format:'png',captureBeyondViewport:false});
+    await writeFile(path.join(process.env.VIN_SCREENSHOT_DIR, name + '.png'), Buffer.from(data,'base64'));
+  }
+  await viewport(1440,900);
   await call('Page.navigate', {url:origin});
   await waitEval('document.body.innerText.includes("VIN 照片归档工具")','main app');
+  await capture('vin-desktop-empty');
   await clickText('载入示例数据');
   await waitEval('document.querySelectorAll("input[placeholder=\'请输入17位 VIN\']").length===3','three demo cards');
   assert.equal(await evaluate('document.body.innerText.includes("校验位不符 (1)")'), true);
+  assert.equal(await evaluate('getComputedStyle(document.documentElement).getPropertyValue("--accent").trim()'), '#e6c996');
+  await capture('vin-desktop');
+  await viewport(390,844,true);
+  assert.equal(await evaluate('document.querySelectorAll(".card").length'),3);
+  await capture('vin-mobile');
+  await clickText('校验位不符 (1)');
+  await waitEval('document.querySelectorAll(".card").length===1','mobile status filter');
+  await clickText('全部 (3)');
+  await waitEval('document.querySelectorAll(".card").length===3','mobile clear filter');
+  await viewport(1440,900);
+
   await clickText('修正全部校验位');
   await waitEval('document.body.innerText.includes("校验通过 (3)")', 'batch check-digit correction');
   await clickText('生成汇总归档包');
-  const groupedName = await until(async () => (await readdir(downloadDir)).find(name => /^VIN_ARCHIVE_.*\.zip$/.test(name)), 'consolidated ZIP');
+  const groupedName = await until(async () => (await readdir(downloadDir)).find(name => /^VIN_ARCHIVE_.*\.zip$/.test(name)), 'consolidated ZIP').catch(async error => {
+    console.error('Download diagnostic:', await evaluate('document.body.innerText'), events.filter(e => e.method.includes('download') || e.method==='Runtime.exceptionThrown'), await readdir(downloadDir));
+    throw error;
+  });
   const grouped = await JSZip.loadAsync(await readFile(path.join(downloadDir, groupedName)));
   assert.equal(Object.values(grouped.files).filter(file => !file.dir).length, 3);
   await clickText('导出独立页面');
   await until(async () => (await readdir(downloadDir)).includes('index.html'), 'standalone HTML download');
   const exportedPath = path.join(downloadDir, 'index.html');
-  const exported = await readFile(exportedPath, 'utf8');
+  const exported = await until(async () => { const html = await readFile(exportedPath, 'utf8'); return html.includes('VIN_STANDALONE_READY') && html.includes('</html>') ? html : false; }, 'completed standalone HTML file');
   assert.ok(exported.includes('VIN_STANDALONE_READY'));
   assert.ok(!/<script[^>]+src=["']https?:/i.test(exported), 'no external script');
   // Simulate offline by loading the exported file directly, then block remote HTTP(S).
   await call('Network.setBlockedURLs', {urls:['http://*','https://*']});
   await call('Page.navigate', {url:pathToFileURL(exportedPath).href});
-  await waitEval('typeof JSZip==="function" && !!document.querySelector("#uploadZone")', 'offline standalone JSZip');
+  await waitEval('typeof JSZip==="function" && typeof handleFiles==="function" && !!document.querySelector("#fileInput")?.onchange', 'offline standalone ready');
   const maliciousName = 'x"><img src=x onerror="window.injected=1">.png';
   // Correct real PNG header and safe synthetic image are enough for local UI.
   const fileBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==';
@@ -112,7 +142,7 @@ try {
     input.dispatchEvent(new Event('change'));
     return true;
   })()`);
-  await waitEval('document.querySelectorAll(".vin-input").length===1','standalone upload');
+  await waitEval('document.querySelectorAll(".vin-input").length===1','standalone upload').catch(async err => { console.error('Upload diagnostic', await evaluate('document.body.innerText'), events.filter(e=>e.method==='Runtime.exceptionThrown')); throw err; });
   assert.equal(await evaluate('document.querySelector(".card-filename").textContent'), maliciousName);
   assert.equal(await evaluate('!!document.querySelector(".card-filename img") || !!window.injected'), false);
   const vin='1M8GDM9AXKP042788';
@@ -120,13 +150,20 @@ try {
   await call('Input.insertText', {text:vin});
   assert.equal(await evaluate('document.querySelector(".vin-input").value'), vin);
   assert.equal(await evaluate('document.activeElement===document.querySelector(".vin-input")'), true);
+  assert.equal(await evaluate('getComputedStyle(document.documentElement).getPropertyValue("--accent").trim()'), '#e6c996');
+  await capture('vin-standalone-desktop');
+  await viewport(390,844,true);
+  await capture('vin-standalone-mobile');
+  assert.equal(await evaluate('document.querySelector(".vin-input").value'), vin);
+  await viewport(1440,900);
+
   await evaluate('document.querySelector(".card-actions .btn").click(); true');
   const zipPath = path.join(downloadDir, vin + '.zip');
   await until(async () => (await readdir(downloadDir)).includes(vin + '.zip'), 'offline ZIP download');
   const standaloneZip = await JSZip.loadAsync(await readFile(zipPath));
   assert.ok(standaloneZip.file(vin + '/' + vin + '.png'));
   assert.ok(!events.some(event => event.method === 'Runtime.exceptionThrown'), 'no uncaught browser exceptions');
-  console.log('Browser smoke passed: main demo/repair/ZIP, offline standalone export/upload/focus, safe filename and actual ZIP.');
+  console.log('Browser smoke passed: desktop/mobile workbench and filters, main demo/repair/ZIP, offline standalone export/upload/focus, safe filename and actual ZIP.');
 } finally {
   socket?.close();
   browser.kill();
