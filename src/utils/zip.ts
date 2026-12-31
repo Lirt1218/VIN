@@ -1,9 +1,9 @@
 /**
  * 客户端 ZIP 打包工具
- * 纯前端处理，结合 FileSaver 与 DOM 触发机制，兼容主流浏览器及各种环境
+ * 纯前端处理，单次 DOM 下载与手动保存链接
  */
 import JSZip from 'jszip';
-import { saveAs } from 'file-saver';
+import { validateVin, sanitizeVinInput } from './vin';
 
 export interface PackItem {
   id: string;
@@ -20,68 +20,57 @@ export interface DownloadResult {
 }
 
 /**
- * 可靠文件下载触发函数
- * 结合 FileSaver 与原生 DOM 标签双重保障，支持沙箱环境与移动端
+ * Trigger exactly ONE automatic download. The returned URL also backs the
+ * explicit fallback link, so callers retain it until the link is dismissed.
  */
 export function triggerDownload(blob: Blob, filename: string): string {
-  const url = window.URL.createObjectURL(blob);
-
-  // 1. 尝试使用经过多环境验证的 FileSaver
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.rel = 'noopener noreferrer';
+  document.body.appendChild(a);
   try {
-    saveAs(blob, filename);
-  } catch (err) {
-    console.warn('saveAs 异常，使用备用 DOM 下载:', err);
-  }
-
-  // 2. 结合原生 a 标签触发，确保在不同浏览器中均能执行下载指令
-  try {
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    a.rel = 'noopener noreferrer';
-    document.body.appendChild(a);
     a.click();
-    setTimeout(() => {
-      try {
-        if (document.body.contains(a)) {
-          document.body.removeChild(a);
-        }
-      } catch {
-        // 忽略移除异常
-      }
-    }, 1000);
-  } catch (domErr) {
-    console.warn('DOM 下载触发异常:', domErr);
+  } catch (err) {
+    console.warn('Automatic download failed; use the save link.', err);
+  } finally {
+    a.remove();
   }
-
-  // 保持 ObjectURL 较长生命周期（60秒），避免下载流程未完成时链接失效
-  setTimeout(() => {
-    try {
-      window.URL.revokeObjectURL(url);
-    } catch {
-      // 忽略清理异常
-    }
-  }, 60000);
-
   return url;
 }
 
-/**
- * 兼容旧方法名
- */
-export function downloadBlob(blob: Blob, filename: string): string {
-  return triggerDownload(blob, filename);
+/** Delay revocation of old links in case a browser is still saving the file. */
+export function releaseDownload(url: string): void {
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
-/**
- * 获取文件扩展名
- */
-export function getFileExtension(filename: string): string {
-  const parts = filename.split('.');
-  if (parts.length > 1) {
-    return parts.pop()?.toLowerCase() || 'jpg';
-  }
-  return 'jpg';
+export function downloadBlob(blob: Blob, filename: string): string {
+  const url = triggerDownload(blob, filename);
+  releaseDownload(url);
+  return url;
+}
+
+const imageTypes = new Map([
+  ['image/jpeg', 'jpg'], ['image/jpg', 'jpg'],
+  ['image/png', 'png'], ['image/webp', 'webp'],
+]);
+
+/** Allow only the supported image types and canonical safe ZIP extensions. */
+export function getImageExtension(file: Pick<File, 'name' | 'type'>): string | null {
+  const mime = file.type.toLowerCase();
+  if (imageTypes.has(mime)) return imageTypes.get(mime)!;
+  if (mime && mime !== 'application/octet-stream') return null;
+  const ext = file.name.match(/\.(jpe?g|png|webp)$/i)?.[1].toLowerCase();
+  return ext === 'jpeg' ? 'jpg' : ext ?? null;
+}
+
+function validatePackItem(item: PackItem): { vin: string; ext: string } {
+  const vin = sanitizeVinInput(item.vin);
+  if (!validateVin(vin).hasValidFormat) throw new Error('VIN 格式不合法');
+  const ext = getImageExtension(item.file);
+  if (!ext) throw new Error('仅支持 JPG、PNG、WebP 图片');
+  return { vin, ext };
 }
 
 /**
@@ -91,8 +80,8 @@ export function formatBytes(bytes: number, decimals = 1): string {
   if (bytes === 0) return '0 B';
   const k = 1024;
   const dm = decimals < 0 ? 0 : decimals;
-  const sizes = ['B', 'KB', 'MB', 'GB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const i = Math.max(0, Math.min(sizes.length - 1, Math.floor(Math.log(bytes) / Math.log(k))));
   return parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + ' ' + sizes[i];
 }
 
@@ -100,12 +89,9 @@ export function formatBytes(bytes: number, decimals = 1): string {
  * 打包单个车辆照片为 {VIN}.zip
  * 内部结构：{VIN}/{VIN}.{ext}
  */
-export async function packSingleVinZip(item: PackItem): Promise<DownloadResult> {
-  const cleanVin = item.vin.trim().toUpperCase();
-  if (!cleanVin) throw new Error('VIN 不能为空');
-
+export async function packSingleVinZip(item: PackItem, copyNumber = 1): Promise<DownloadResult> {
+  const { vin: cleanVin, ext } = validatePackItem(item);
   const zip = new JSZip();
-  const ext = getFileExtension(item.file.name);
   const targetFileName = `${cleanVin}.${ext}`;
 
   // 读取底层 ArrayBuffer 确保数据稳定
@@ -123,7 +109,7 @@ export async function packSingleVinZip(item: PackItem): Promise<DownloadResult> 
     compressionOptions: { level: 6 },
   });
 
-  const filename = `${cleanVin}.zip`;
+  const filename = copyNumber === 1 ? `${cleanVin}.zip` : `${cleanVin}_${copyNumber}.zip`;
   const url = triggerDownload(content, filename);
 
   return {
@@ -139,23 +125,33 @@ export async function packSingleVinZip(item: PackItem): Promise<DownloadResult> 
  */
 export async function packMultipleVinZipsIndividually(
   items: PackItem[],
-  onProgress?: (current: number, total: number, vin: string) => void
+  onProgress?: (current: number, total: number, filename: string) => void
 ): Promise<DownloadResult[]> {
   const total = items.length;
   const results: DownloadResult[] = [];
 
-  for (let i = 0; i < total; i++) {
-    const item = items[i];
-    if (onProgress) {
-      onProgress(i + 1, total, item.vin);
+  const counts = new Map<string, number>();
+  // Reject malformed input before triggering any downloads.
+  items.forEach(validatePackItem);
+  try {
+    for (let i = 0; i < total; i++) {
+      const item = items[i];
+      const { vin } = validatePackItem(item);
+      const count = (counts.get(vin) ?? 0) + 1;
+      counts.set(vin, count);
+      const filename = count === 1 ? `${vin}.zip` : `${vin}_${count}.zip`;
+      onProgress?.(i + 1, total, filename);
+      const result = await packSingleVinZip(item, count);
+      if (results.length) releaseDownload(results[results.length - 1].url);
+      results.push(result);
+
+      if (i < total - 1) {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+      }
     }
-    const result = await packSingleVinZip(item);
-    results.push(result);
-    
-    // 设置间隔以降低浏览器并发下载拦截风险
-    if (i < total - 1) {
-      await new Promise((resolve) => setTimeout(resolve, 600));
-    }
+  } catch (error) {
+    if (results.length) releaseDownload(results[results.length - 1].url);
+    throw error;
   }
 
   return results;
@@ -170,14 +166,15 @@ export async function packAllVinsIntoConsolidatedZip(
   archiveName?: string,
   onProgress?: (percentage: number, statusText: string) => void
 ): Promise<DownloadResult> {
+  if (!items.length) throw new Error('没有可打包的图片');
+  items.forEach(validatePackItem);
   const zip = new JSZip();
   const total = items.length;
   const vinImageCountMap = new Map<string, number>();
 
   for (let i = 0; i < total; i++) {
     const item = items[i];
-    const cleanVin = item.vin.trim().toUpperCase();
-    const ext = getFileExtension(item.file.name);
+    const { vin: cleanVin, ext } = validatePackItem(item);
 
     const count = (vinImageCountMap.get(cleanVin) || 0) + 1;
     vinImageCountMap.set(cleanVin, count);
@@ -187,9 +184,8 @@ export async function packAllVinsIntoConsolidatedZip(
 
     // 在 ZIP 根路径下直接为每个 VIN 创建独立文件夹，解压后直接展开所有包含的文件夹
     const folder = zip.folder(cleanVin);
-    if (folder) {
-      folder.file(targetFileName, arrayBuffer);
-    }
+    if (!folder) throw new Error('创建 ZIP 目录失败');
+    folder.file(targetFileName, arrayBuffer);
 
     if (onProgress) {
       const pct = Math.round(((i + 1) / total) * 50);
@@ -209,7 +205,7 @@ export async function packAllVinsIntoConsolidatedZip(
     },
     (metadata) => {
       if (onProgress) {
-        const pct = 50 + Math.round(metadata.percent * 0.5);
+        const pct = 55 + Math.round(metadata.percent * 0.45);
         onProgress(pct, `压缩进度 ${Math.round(metadata.percent)}%`);
       }
     }

@@ -1,11 +1,13 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { VinCard } from './components/VinCard';
 import { ImageModal } from './components/ImageModal';
-import { validateVin, fixVinCheckDigit, sanitizeVinInput } from './utils/vin';
+import { validateVin, fixVinCheckDigit, extractVinFromFilename } from './utils/vin';
 import {
   PackItem,
   DownloadResult,
   triggerDownload,
+  releaseDownload,
+  getImageExtension,
   formatBytes,
   packMultipleVinZipsIndividually,
   packAllVinsIntoConsolidatedZip,
@@ -14,7 +16,9 @@ import {
 export default function App() {
   const [items, setItems] = useState<PackItem[]>([]);
   const [isDragOver, setIsDragOver] = useState(false);
-  const [previewItem, setPreviewItem] = useState<PackItem | null>(null);
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const previewItem = items.find(item => item.id === previewId);
+  const previewUrls = useRef(new Set<string>());
   const [filterTab, setFilterTab] = useState<'all' | 'valid' | 'warning' | 'error'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [showRules, setShowRules] = useState(false);
@@ -30,6 +34,22 @@ export default function App() {
 
   // 最近生成的文件就绪状态（用于直接下载与备用链接）
   const [readyDownload, setReadyDownload] = useState<DownloadResult | null>(null);
+
+  useEffect(() => {
+    return () => { if (readyDownload) releaseDownload(readyDownload.url); };
+  }, [readyDownload]);
+
+  useEffect(() => {
+    const current = new Set(items.map(item => item.previewUrl));
+    for (const url of previewUrls.current) {
+      if (!current.has(url)) URL.revokeObjectURL(url);
+    }
+    previewUrls.current = current;
+  }, [items]);
+
+  useEffect(() => () => {
+    for (const url of previewUrls.current) URL.revokeObjectURL(url);
+  }, []);
 
   // 提示信息状态
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'warning' | 'error' } | null>(null);
@@ -52,13 +72,7 @@ export default function App() {
   // 处理文件加载
   const processFiles = useCallback((fileList: FileList | File[]) => {
     const rawFiles = Array.from(fileList);
-    const validImageTypes = ['image/jpeg', 'image/png', 'image/webp'];
-
-    const validImages = rawFiles.filter(
-      (file) =>
-        file.type.startsWith('image/') &&
-        (validImageTypes.includes(file.type) || /\.(jpe?g|png|webp)$/i.test(file.name))
-    );
+    const validImages = rawFiles.filter(file => getImageExtension(file) !== null);
 
     const nonImages = rawFiles.filter((f) => !validImages.includes(f));
     if (nonImages.length > 0) {
@@ -74,9 +88,7 @@ export default function App() {
 
     const newItems: PackItem[] = validImages.map((file) => {
       const previewUrl = URL.createObjectURL(file);
-      const nameWithoutExt = file.name.substring(0, file.name.lastIndexOf('.')) || file.name;
-      const matchedVin = nameWithoutExt.match(/[A-HJ-NPR-Z0-9]{17}/i);
-      const initialVin = matchedVin ? sanitizeVinInput(matchedVin[0]) : '';
+      const initialVin = extractVinFromFilename(file.name);
 
       return {
         id: `${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
@@ -139,37 +151,25 @@ export default function App() {
   };
 
   const handleRemoveItem = (id: string) => {
-    setItems((prev) => {
-      const target = prev.find((item) => item.id === id);
-      if (target?.previewUrl) {
-        URL.revokeObjectURL(target.previewUrl);
-      }
-      return prev.filter((item) => item.id !== id);
-    });
+    setItems(prev => prev.filter(item => item.id !== id));
+    if (previewId === id) setPreviewId(null);
   };
 
   const handleClearAll = () => {
     if (items.length === 0) return;
     if (window.confirm(`确认清空当前全部 ${items.length} 个项目？`)) {
-      items.forEach((item) => URL.revokeObjectURL(item.previewUrl));
       setItems([]);
+      setPreviewId(null);
       showToast('已清空列表', 'success');
     }
   };
 
   // 修正全部黄色警告项的第9位校验位
   const handleFixAllWarnings = () => {
-    let fixedCount = 0;
-    setItems((prev) =>
-      prev.map((item) => {
-        const res = validateVin(item.vin);
-        if (res.canFix) {
-          fixedCount++;
-          return { ...item, vin: fixVinCheckDigit(item.vin) };
-        }
-        return item;
-      })
-    );
+    const fixedCount = items.filter(item => validateVin(item.vin).canFix).length;
+    setItems(prev => prev.map(item => validateVin(item.vin).canFix
+      ? { ...item, vin: fixVinCheckDigit(item.vin) }
+      : item));
     if (fixedCount > 0) {
       showToast(`已修正 ${fixedCount} 个校验位`, 'success');
     } else {
@@ -179,10 +179,13 @@ export default function App() {
 
   // 加载示例数据
   const handleLoadDemoSamples = async () => {
+    const goodA = fixVinCheckDigit('LFV3A25C7K1234567');
+    const goodB = fixVinCheckDigit('LBV2B1002N8888888');
+    const badB = goodB.slice(0, 8) + (goodB[8] === '0' ? '1' : '0') + goodB.slice(9);
     const samples = [
-      { vin: 'LFV3A25C7K1234567', label: '样本 A（校验通过）' },
-      { vin: 'LBV2B1002N8888888', label: '样本 B（校验位不符）' },
-      { vin: '1HGCR2F83HA123456', label: '样本 C（校验通过）' },
+      { vin: goodA, label: '样本 A（校验通过）' },
+      { vin: badB, label: '样本 B（校验位不符）' },
+      { vin: fixVinCheckDigit('1HGCR2F83HA123456'), label: '样本 C（校验通过）' },
     ];
 
     const newItems: PackItem[] = [];
@@ -228,9 +231,10 @@ export default function App() {
         ctx.fillText('本地测试画布渲染图像，用于功能验收', 60, 480);
       }
 
-      const blob = await new Promise<Blob>((resolve) =>
-        canvas.toBlob((b) => resolve(b!), 'image/jpeg', 0.9)
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, 'image/jpeg', 0.9)
       );
+      if (!blob) continue;
       const file = new File([blob], `VIN_${sample.vin.slice(0, 8)}.jpg`, {
         type: 'image/jpeg',
       });
@@ -244,8 +248,12 @@ export default function App() {
       });
     }
 
-    setItems((prev) => [...prev, ...newItems]);
-    showToast(`已加载 ${newItems.length} 条测试数据`, 'success');
+    if (newItems.length) {
+      setItems((prev) => [...prev, ...newItems]);
+      showToast(`已加载 ${newItems.length} 条测试数据`, 'success');
+    } else {
+      showToast('无法生成示例图片', 'error');
+    }
   };
 
   // 统计数据 (校验通过与校验位不符均可打包，格式不合法跳过)
@@ -311,11 +319,11 @@ export default function App() {
         percentage: 0,
       });
 
-      const results = await packMultipleVinZipsIndividually(validItems, (cur, total, vin) => {
+      const results = await packMultipleVinZipsIndividually(validItems, (cur, total, filename) => {
         setPackProgress({
           current: cur,
           total,
-          text: `下载进度 [${cur}/${total}]: ${vin}.zip`,
+          text: `下载进度 [${cur}/${total}]: ${filename}`,
           percentage: Math.round((cur / total) * 100),
         });
       });
@@ -379,195 +387,22 @@ export default function App() {
     }
   };
 
-  // 导出单文件静态网页
-  const handleExportStandaloneHtml = () => {
-    const htmlContent = `<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>VIN 照片打包归档工具</title>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-    <style>
-        * { margin:0; padding:0; box-sizing:border-box; }
-        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; background: #0f172a; color: #f8fafc; min-height: 100vh; padding: 20px; }
-        .container { max-width: 1200px; margin: 0 auto; }
-        .header { margin-bottom: 20px; padding-bottom: 12px; border-bottom: 1px solid #334155; }
-        .header h1 { font-size: 20px; font-weight: 700; color: #f8fafc; margin-bottom: 4px; }
-        .header p { font-size: 13px; color: #94a3b8; }
-        .upload-box { border: 1px dashed #475569; border-radius: 6px; padding: 32px 20px; text-align: center; background: #1e293b; cursor: pointer; margin-bottom: 20px; transition: background 0.15s; }
-        .upload-box:hover { background: #27354a; }
-        .toolbar { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 20px; align-items: center; justify-content: space-between; }
-        .btn { height: 36px; padding: 0 16px; border: none; border-radius: 4px; font-weight: 600; font-size: 13px; cursor: pointer; transition: background 0.15s; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
-        .btn-primary { background: #2563eb; color: #fff; }
-        .btn-primary:hover:not(:disabled) { background: #1d4ed8; }
-        .btn-orange { background: #e67e22; color: #fff; }
-        .btn-orange:hover:not(:disabled) { background: #d35400; }
-        .btn-secondary { background: #334155; color: #f8fafc; border: 1px solid #475569; }
-        .btn-secondary:hover:not(:disabled) { background: #475569; }
-        .btn:disabled { opacity: 0.45; cursor: not-allowed; }
-        .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
-        .card { background: #ffffff; color: #0f172a; border-radius: 4px; overflow: hidden; border: 1px solid #cbd5e1; }
-        .card img { width: 100%; height: 180px; object-fit: cover; background: #000; }
-        .card-body { padding: 14px; }
-        .card-filename { font-size: 12px; color: #64748b; margin-bottom: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-        .vin-input { width: 100%; height: 38px; padding: 0 10px; font-family: "Courier New", monospace; font-size: 15px; font-weight: bold; border-radius: 4px; border: 1px solid #94a3b8; background: #ffffff; color: #0f172a; text-transform: uppercase; margin-bottom: 6px; outline: none; }
-        .vin-input.valid { border-color: #10b981; background: #f0fdf4; }
-        .vin-input.warning { border-color: #e67e22; background: #fffbeb; }
-        .vin-input.error { border-color: #ef4444; background: #fef2f2; }
-        .vin-tip { font-size: 12px; margin-bottom: 12px; min-height: 18px; }
-        .vin-tip.valid { color: #047857; font-weight: 500; }
-        .vin-tip.warning { color: #b45309; font-weight: 500; }
-        .vin-tip.error { color: #b91c1c; }
-        .card-actions { display: flex; gap: 8px; }
-        .stats { display: flex; gap: 12px; font-size: 13px; color: #94a3b8; margin-bottom: 16px; }
-    </style>
-</head>
-<body>
-    <div class="container">
-        <div class="header">
-            <h1>VIN 照片归档工具</h1>
-            <p>单张照片生成独立 {VIN}.zip，内含 {VIN}/ 目录及照片文件</p>
-        </div>
-        <div class="upload-box" id="dropArea" onclick="document.getElementById('fileIn').click()">
-            <h3 style="font-size: 15px; font-weight: 600; margin-bottom: 4px;">点击或拖拽上传照片</h3>
-            <p style="color:#94a3b8; font-size:12px;">支持 JPG、PNG、WebP 格式</p>
-            <input type="file" id="fileIn" multiple accept="image/jpeg,image/png,image/webp" style="display:none">
-        </div>
-        <div class="toolbar">
-            <div class="stats" id="statsBar">总计: 0 | 校验通过: 0 | 校验位不符: 0 | 格式不合法: 0</div>
-            <div style="display:flex; gap:8px;">
-                <button class="btn btn-secondary" id="clearBtn" disabled>清空列表</button>
-                <button class="btn btn-primary" id="packAllBtn" disabled>打包全部有效项</button>
-                <button class="btn btn-secondary" id="packConsolidatedBtn" disabled>生成汇总归档包</button>
-            </div>
-        </div>
-        <div class="grid" id="cardsGrid"></div>
-    </div>
-    <script>
-        const CHAR_MAP = {'A':1,'B':2,'C':3,'D':4,'E':5,'F':6,'G':7,'H':8,'J':1,'K':2,'L':3,'M':4,'N':5,'P':7,'R':9,'S':2,'T':3,'U':4,'V':5,'W':6,'X':7,'Y':8,'Z':9,'0':0,'1':1,'2':2,'3':3,'4':4,'5':5,'6':6,'7':7,'8':8,'9':9};
-        const WEIGHTS = [8,7,6,5,4,3,2,10,0,9,8,7,6,5,4,3,2];
-        const REG = /^[A-HJ-NPR-Z0-9]{17}$/;
-        let list = [];
-
-        function calcCheckDigit(vin) {
-            let sum = 0;
-            for(let i=0; i<17; i++) {
-                sum += (CHAR_MAP[vin[i]] || 0) * WEIGHTS[i];
-            }
-            const rem = sum % 11;
-            return rem === 10 ? 'X' : String(rem);
-        }
-
-        function validate(vin) {
-            if(!vin || vin.length !== 17 || !REG.test(vin)) return { status:'error', canPack: false, msg:'格式不合法' };
-            const exp = calcCheckDigit(vin);
-            if(vin[8] === exp) return { status:'valid', canPack: true, msg:'校验通过' };
-            return { status:'warning', canPack: true, msg:'校验位不符，请核对（应为 ' + exp + '，当前为 ' + vin[8] + '）', exp };
-        }
-
-        function render() {
-            const grid = document.getElementById('cardsGrid');
-            grid.innerHTML = '';
-            let valid = 0, warning = 0, error = 0;
-
-            list.forEach((item, idx) => {
-                const v = validate(item.vin);
-                if(v.status === 'valid') valid++; else if(v.status === 'warning') warning++; else error++;
-                const card = document.createElement('div');
-                card.className = 'card';
-                const btnClass = v.status === 'warning' ? 'btn-orange' : (v.status === 'valid' ? 'btn-primary' : 'btn-secondary');
-                const btnText = v.status === 'warning' ? '仍然打包' : '打包';
-                const btnDis = !v.canPack ? 'disabled' : '';
-
-                card.innerHTML = \`
-                    <img src="\${item.url}">
-                    <div class="card-body">
-                        <div class="card-filename">\${item.file.name}</div>
-                        <input class="vin-input \${v.status}" value="\${item.vin}" placeholder="请输入17位 VIN" maxlength="17">
-                        <div class="vin-tip \${v.status}">\${v.msg}</div>
-                        <div class="card-actions">
-                            <button class="btn \${btnClass}" style="flex:1" \${btnDis}>\${btnText}</button>
-                            <button class="btn btn-secondary">移除</button>
-                        </div>
-                    </div>
-                \`;
-                const input = card.querySelector('input');
-                input.oninput = (e) => {
-                    item.vin = e.target.value.toUpperCase().replace(/[^A-HJ-NPR-Z0-9]/g,'').slice(0,17);
-                    render();
-                };
-                card.querySelectorAll('button')[0].onclick = () => packOne(item);
-                card.querySelectorAll('button')[1].onclick = () => { list.splice(idx, 1); render(); };
-                grid.appendChild(card);
-            });
-
-            const packable = valid + warning;
-            document.getElementById('statsBar').innerText = \`总计: \${list.length} | 校验通过: \${valid} | 校验位不符: \${warning} | 格式不合法: \${error}\`;
-            document.getElementById('packAllBtn').disabled = packable === 0;
-            document.getElementById('packAllBtn').innerText = \`打包全部有效项 (\${packable})\`;
-            document.getElementById('packConsolidatedBtn').disabled = packable === 0;
-            document.getElementById('clearBtn').disabled = list.length === 0;
-        }
-
-        async function packOne(item) {
-            const v = validate(item.vin);
-            if (!v.canPack) return;
-            const zip = new JSZip();
-            const ext = item.file.name.split('.').pop() || 'jpg';
-            zip.folder(item.vin).file(item.vin + '.' + ext, item.file);
-            const content = await zip.generateAsync({type:'blob'});
-            saveAs(content, item.vin + '.zip');
-        }
-
-        async function packAll() {
-            const valids = list.filter(i => validate(i.vin).canPack);
-            for(let i=0; i<valids.length; i++) {
-                await packOne(valids[i]);
-                await new Promise(r => setTimeout(r, 350));
-            }
-        }
-
-        async function packConsolidated() {
-            const valids = list.filter(i => validate(i.vin).canPack);
-            if (valids.length === 0) return;
-            const zip = new JSZip();
-            const vinCount = {};
-            for(let i=0; i<valids.length; i++) {
-                const item = valids[i];
-                const cleanVin = item.vin.trim().toUpperCase();
-                const ext = item.file.name.split('.').pop() || 'jpg';
-                vinCount[cleanVin] = (vinCount[cleanVin] || 0) + 1;
-                const count = vinCount[cleanVin];
-                const fileName = count === 1 ? (cleanVin + '.' + ext) : (cleanVin + '_' + count + '.' + ext);
-                zip.folder(cleanVin).file(fileName, item.file);
-            }
-            const content = await zip.generateAsync({type:'blob'});
-            saveAs(content, 'VIN_ARCHIVE_' + new Date().toISOString().slice(0, 10) + '.zip');
-        }
-
-        document.getElementById('fileIn').onchange = (e) => {
-            Array.from(e.target.files).forEach(f => {
-                if(f.type.startsWith('image/')) list.push({ file: f, url: URL.createObjectURL(f), vin: '' });
-            });
-            render();
-        };
-        document.getElementById('clearBtn').onclick = () => { list = []; render(); };
-        document.getElementById('packAllBtn').onclick = packAll;
-        document.getElementById('packConsolidatedBtn').onclick = packConsolidated;
-    <\/script>
-</body>
-</html>`;
-
-    const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
-    const url = triggerDownload(blob, 'index.html');
-    setReadyDownload({
-      filename: 'index.html',
-      blob,
-      url,
-      size: blob.size,
-    });
-    showToast('已导出单文件 index.html', 'success');
+  // Export the same self-contained standalone page served by Vite.
+  const handleExportStandaloneHtml = async () => {
+    try {
+      const response = await fetch(new URL('./index_standalone.html', window.location.href));
+      if (!response.ok) throw new Error('无法加载独立页面');
+      const html = await response.text();
+      if (!html.includes('VIN_STANDALONE_READY')) throw new Error('独立页面资源无效');
+      const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+      const filename = 'index.html';
+      const url = triggerDownload(blob, filename);
+      setReadyDownload({ filename, blob, url, size: blob.size });
+      showToast('已导出可离线使用的单文件 index.html', 'success');
+    } catch (error) {
+      console.error(error);
+      showToast('导出独立页面失败', 'error');
+    }
   };
 
   return (
@@ -653,7 +488,7 @@ export default function App() {
               </div>
               <div className="bg-slate-950/60 p-3 rounded-md border border-slate-800">
                 <div className="text-emerald-400 font-semibold mb-1">校验通过（绿色）</div>
-                <p>长度、字符集与第 9 位校验位均完全符合规范，可正常打包。</p>
+                <p>长度、字符集与加权模 11 校验位匹配，可正常打包。部分地区并不强制使用该算法；校验位不能证明车辆身份。</p>
               </div>
             </div>
           </div>
@@ -900,7 +735,7 @@ export default function App() {
                 index={idx}
                 onUpdateVin={handleUpdateVin}
                 onRemove={handleRemoveItem}
-                onPreview={(i) => setPreviewItem(i)}
+                onPreview={(i) => setPreviewId(i.id)}
                 onToast={showToast}
                 onDownloadReady={(res) => setReadyDownload(res)}
               />
@@ -923,8 +758,9 @@ export default function App() {
 
       {/* 大图检视 */}
       <ImageModal
+        key={previewItem?.id ?? "none"}
         isOpen={Boolean(previewItem)}
-        onClose={() => setPreviewItem(null)}
+        onClose={() => setPreviewId(null)}
         imageUrl={previewItem?.previewUrl || ''}
         title={previewItem?.file.name || ''}
         vin={previewItem?.vin || ''}

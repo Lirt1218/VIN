@@ -22,7 +22,9 @@ npm ci
 npm run dev
 ```
 
-Open the URL displayed by Vite. Build with `npm run build`. Run the TypeScript check with `npm run lint`.
+Open the URL displayed by Vite. Build with `npm run build`. Run the TypeScript check with `npm run lint` and regression tests with `npm test`. Optional real Chrome smoke test after building: `node tests/browser-smoke.mjs` (set `CHROME_PATH` if needed).
+
+The **Export standalone page** button saves a self-contained HTML file with JSZip bundled locally, so no connection to a CDN is needed. For duplicate VINs, batch downloads add a numeric suffix to keep individual ZIP names distinct, and consolidated archives retain each photograph.
 
 ---
 
@@ -38,4 +40,7 @@ Open the URL displayed by Vite. Build with `npm run build`. Run the TypeScript c
 
 格式及校验码检查不能证明车辆身份或真实性。请按实际使用地区的规则核对。
 
-本地运行方法见上方；项目目前尚无单独的开源许可证。
+本地运行方法见上方。使用 `npm test` 运行校验与打包回归测试。
+导出独立页面包含本地 JSZip，可断网使用。同一 VIN 的批量独立 ZIP 名称自动编号，汇总包保留每张图片，共用同一个 VIN 文件夹。
+
+项目目前尚无单独的开源许可证。

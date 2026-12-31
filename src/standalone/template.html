@@ -4,9 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>VIN 照片打包归档工具</title>
-    <!-- JSZip & FileSaver CDN -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+    <!-- VIN_STANDALONE_READY -->
+    <!-- VIN_JSZIP -->
     <style>
         * {
             margin: 0;
@@ -468,7 +467,7 @@
     <div id="downloadDock" style="display:none; position:fixed; bottom:20px; right:20px; z-index:999; width:300px; background:#0f172a; border:1px solid #334155; border-radius:6px; padding:14px; box-shadow:0 10px 25px rgba(0,0,0,0.5); font-size:12px;">
         <div style="display:flex; justify-content:space-between; margin-bottom:8px; border-bottom:1px solid #1e293b; padding-bottom:6px;">
             <strong style="color:#f8fafc;">文件已生成</strong>
-            <button onclick="document.getElementById('downloadDock').style.display='none'" style="background:none; border:none; color:#94a3b8; cursor:pointer;">关闭</button>
+            <button onclick="closeDownloadDock()" style="background:none; border:none; color:#94a3b8; cursor:pointer;">关闭</button>
         </div>
         <div id="dockFilename" style="font-family:monospace; color:#38bdf8; word-break:break-all; margin-bottom:10px;"></div>
         <div style="display:flex; gap:8px;">
@@ -488,6 +487,15 @@
         const REGEX = /^[A-HJ-NPR-Z0-9]{17}$/;
 
         let items = [];
+        let dockUrl = null;
+        function closeDownloadDock() {
+            if (dockUrl) setTimeout(URL.revokeObjectURL, 60000, dockUrl);
+            dockUrl = null;
+            document.getElementById('downloadDock').style.display = 'none';
+            document.getElementById('dockDownloadBtn').removeAttribute('href');
+            document.getElementById('dockOpenBtn').removeAttribute('href');
+        }
+
 
         function calcCheckDigit(vin) {
             let sum = 0;
@@ -516,14 +524,14 @@
         }
 
         function sanitizeVIN(input) {
-            return (input || '').toUpperCase().replace(/[^A-HJ-NPR-Z0-9]/g, '').slice(0, 17);
+            return (input || '').trim().replace(/[a-z]/g, char => char.toUpperCase());
         }
 
         function formatBytes(bytes) {
             if (!bytes) return '0 B';
             const k = 1024;
-            const sizes = ['B', 'KB', 'MB'];
-            const i = Math.floor(Math.log(bytes) / Math.log(k));
+            const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
+            const i = Math.max(0, Math.min(sizes.length - 1, Math.floor(Math.log(bytes) / Math.log(k))));
             return (bytes / Math.pow(k, i)).toFixed(1) + ' ' + sizes[i];
         }
 
@@ -569,21 +577,19 @@
                     }
 
                     card.innerHTML = `
-                        <div class="card-img-wrapper" onclick="previewImage('${item.preview}')">
-                            <img class="card-image" src="${item.preview}" alt="车辆照片">
+                        <div class="card-img-wrapper">
+                            <img class="card-image" alt="车辆照片">
                             <div class="card-img-badge">#${index+1} ${formatBytes(item.file.size)}</div>
                         </div>
                         <div class="card-body">
-                            <div class="card-filename" title="${item.file.name}">${item.file.name}</div>
+                            <div class="card-filename"></div>
                             <div class="vin-label-row">
                                 <span>VIN</span>
                                 <span style="font-size:11px; font-weight:normal; color:#64748b;">${res.badgeText}</span>
                             </div>
                             <input type="text" 
                                    class="vin-input status-${res.status}" 
-                                   value="${item.vin}" 
-                                   placeholder="请输入17位 VIN" 
-                                   maxlength="17">
+                                   placeholder="请输入17位 VIN">
                             <div class="vin-status-row">
                                 <span class="vin-status-text ${res.status}">${res.msg}</span>
                                 ${res.expected ? `<button class="btn-fix" onclick="fixDigit('${item.id}', '${res.expected}')">修正为 ${res.expected}</button>` : ''}
@@ -599,10 +605,26 @@
                         </div>
                     `;
 
+                    const image = card.querySelector('.card-image');
+                    image.src = item.preview;
+                    card.querySelector('.card-img-wrapper').onclick = () => previewImage(item.preview);
+                    const filename = card.querySelector('.card-filename');
+                    filename.textContent = item.file.name;
+                    filename.title = item.file.name;
+
                     const input = card.querySelector('.vin-input');
+                    input.value = item.vin;
+                    input.dataset.id = item.id;
                     input.addEventListener('input', (e) => {
-                        item.vin = sanitizeVIN(e.target.value);
+                        if (e.isComposing) return;
+                        const caret = input.selectionStart;
+                        item.vin = sanitizeVIN(input.value);
                         render();
+                        const replacement = [...grid.querySelectorAll('.vin-input')].find(input => input.dataset.id === item.id);
+                        if (replacement) {
+                            replacement.focus();
+                            replacement.setSelectionRange(caret, caret);
+                        }
                     });
 
                     grid.appendChild(card);
@@ -644,56 +666,56 @@
         }
 
         function triggerDownload(blob, filename) {
-            const url = window.URL.createObjectURL(blob);
-            if (typeof saveAs === 'function') {
-                try {
-                    saveAs(blob, filename);
-                } catch (e) {
-                    console.warn(e);
-                }
-            }
-            try {
-                const a = document.createElement('a');
-                a.href = url;
-                a.download = filename;
-                a.rel = 'noopener noreferrer';
-                document.body.appendChild(a);
-                a.click();
-                setTimeout(() => {
-                    if (document.body.contains(a)) document.body.removeChild(a);
-                }, 1000);
-            } catch (e) {
-                console.warn(e);
-            }
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            a.rel = 'noopener noreferrer';
+            document.body.appendChild(a);
+            try { a.click(); }
+            catch (e) { console.warn('Use the manual save link.', e); }
+            finally { a.remove(); }
 
+            closeDownloadDock();
+            dockUrl = url;
             const dock = document.getElementById('downloadDock');
-            if (dock) {
-                document.getElementById('dockFilename').innerText = filename;
-                const dlBtn = document.getElementById('dockDownloadBtn');
-                dlBtn.href = url;
-                dlBtn.download = filename;
-                const openBtn = document.getElementById('dockOpenBtn');
-                openBtn.href = url;
-                dock.style.display = 'block';
-            }
-
-            setTimeout(() => {
-                window.URL.revokeObjectURL(url);
-            }, 60000);
+            document.getElementById('dockFilename').textContent = filename;
+            const dlBtn = document.getElementById('dockDownloadBtn');
+            dlBtn.href = url;
+            dlBtn.download = filename;
+            document.getElementById('dockOpenBtn').href = url;
+            dock.style.display = 'block';
         }
 
-        async function packSingle(id) {
+        function imageExtension(file) {
+            const mime = file.type.toLowerCase();
+            const types = {'image/jpeg':'jpg', 'image/jpg':'jpg', 'image/png':'png', 'image/webp':'webp'};
+            if (Object.hasOwn(types, mime)) return types[mime];
+            if (mime && mime !== 'application/octet-stream') return null;
+            const ext = file.name.match(/\.(jpe?g|png|webp)$/i)?.[1].toLowerCase();
+            return ext === 'jpeg' ? 'jpg' : ext ?? null;
+        }
+
+        function findVin(filename) {
+            const basename = filename.replace(/\.[^.]+$/, '');
+            const matches = [...basename.matchAll(/(?:^|[^a-z0-9])([A-HJ-NPR-Z0-9]{17})(?![a-z0-9])/gi)];
+            return matches.length === 1 ? sanitizeVIN(matches[0][1]) : '';
+        }
+
+        async function packSingle(id, copyNumber = 1) {
             const item = items.find(i => i.id === id);
             if (!item || !item.vin) return;
-            const res = validateVIN(item.vin);
+            const vin = item.vin;
+            const res = validateVIN(vin);
             if (!res.canPack) return;
 
             try {
-                showToast('正在生成 ' + item.vin + '.zip...', 'warning');
+                showToast('正在生成 ' + vin + '.zip...', 'warning');
                 const zip = new JSZip();
-                const ext = item.file.name.split('.').pop() || 'jpg';
-                const folder = zip.folder(item.vin);
-                folder.file(item.vin + '.' + ext, item.file);
+                const ext = imageExtension(item.file);
+                if (!ext) throw new Error('Unsupported image format');
+                const folder = zip.folder(vin);
+                folder.file(vin + '.' + ext, item.file);
 
                 const content = await zip.generateAsync({
                     type: 'blob',
@@ -701,11 +723,14 @@
                     compressionOptions: { level: 6 }
                 });
 
-                triggerDownload(content, item.vin + '.zip');
-                showToast('打包完成: ' + item.vin + '.zip', 'success');
+                const filename = vin + (copyNumber === 1 ? '' : '_' + copyNumber) + '.zip';
+                triggerDownload(content, filename);
+                showToast('打包完成: ' + filename, 'success');
+                return true;
             } catch (e) {
                 console.error(e);
                 showToast('打包失败', 'error');
+                return false;
             }
         }
 
@@ -714,13 +739,18 @@
             if (valids.length === 0) return;
 
             showToast('开始下载 ' + valids.length + ' 个文件...', 'warning');
+            const counts = new Map();
+            let successes = 0;
             for(let i=0; i<valids.length; i++) {
-                await packSingle(valids[i].id);
+                const vin = valids[i].vin;
+                const count = (counts.get(vin) || 0) + 1;
+                counts.set(vin, count);
+                if (await packSingle(valids[i].id, count)) successes++;
                 if (i < valids.length - 1) {
                     await new Promise(r => setTimeout(r, 600));
                 }
             }
-            showToast('已触发下载全部文件', 'success');
+            showToast('已触发下载 ' + successes + '/' + valids.length + ' 个文件', successes === valids.length ? 'success' : 'warning');
         }
 
         async function packConsolidated() {
@@ -735,7 +765,8 @@
                 for (let i = 0; i < valids.length; i++) {
                     const item = valids[i];
                     const cleanVin = item.vin.trim().toUpperCase();
-                    const ext = item.file.name.split('.').pop() || 'jpg';
+                    const ext = imageExtension(item.file);
+                if (!ext) throw new Error('Unsupported image format');
 
                     vinCountMap[cleanVin] = (vinCountMap[cleanVin] || 0) + 1;
                     const count = vinCountMap[cleanVin];
@@ -762,12 +793,15 @@
         }
 
         function removeItem(id) {
+            const item = items.find(i => i.id === id);
+            if (item) URL.revokeObjectURL(item.preview);
             items = items.filter(i => i.id !== id);
             render();
         }
 
         function clearAll() {
             if (confirm('确认清空当前全部项目？')) {
+                items.forEach(item => URL.revokeObjectURL(item.preview));
                 items = [];
                 render();
                 showToast('已清空列表', 'success');
@@ -775,9 +809,7 @@
         }
 
         function handleFiles(files) {
-            const imageFiles = Array.from(files).filter(f => 
-                f.type.startsWith('image/') || /\.(jpe?g|png|webp)$/i.test(f.name)
-            );
+            const imageFiles = Array.from(files).filter(f => imageExtension(f) !== null);
 
             if (imageFiles.length === 0) {
                 showToast('请选择 JPG、PNG、WebP 格式图片', 'error');
@@ -786,12 +818,11 @@
 
             imageFiles.forEach(f => {
                 const preview = URL.createObjectURL(f);
-                const match = f.name.match(/[A-HJ-NPR-Z0-9]{17}/i);
                 items.push({
                     id: Math.random().toString(36).substring(2),
                     file: f,
                     preview: preview,
-                    vin: match ? sanitizeVIN(match[0]) : ''
+                    vin: findVin(f.name)
                 });
             });
 
@@ -806,6 +837,7 @@
 
         function closeModal() {
             document.getElementById('imageModal').classList.remove('show');
+            document.getElementById('modalImg').removeAttribute('src');
         }
 
         function showToast(msg, type = 'success') {
@@ -837,6 +869,10 @@
             e.target.value = '';
         };
 
+        window.addEventListener('paste', event => {
+            const files = [...(event.clipboardData?.files || [])].filter(file => imageExtension(file) !== null);
+            if (files.length) { event.preventDefault(); handleFiles(files); }
+        });
         render();
     </script>
 </body>

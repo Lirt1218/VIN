@@ -34,8 +34,9 @@ export interface VinValidationResult {
  * 计算 17 位 VIN 的标准校验位 (第9位)
  */
 export function calculateCheckDigit(vin: string): string | null {
-  if (!vin || vin.length !== 17) return null;
-  const upper = vin.toUpperCase();
+  if (!vin) return null;
+  const upper = sanitizeVinInput(vin);
+  if (!VIN_REGEX.test(upper)) return null;
 
   let sum = 0;
   for (let i = 0; i < 17; i++) {
@@ -69,7 +70,7 @@ export function validateVin(vin: string): VinValidationResult {
     };
   }
 
-  const upper = vin.toUpperCase().trim();
+  const upper = sanitizeVinInput(vin);
 
   // 检查是否包含排除字母 I、O、Q
   if (/[IOQ]/.test(upper)) {
@@ -156,12 +157,16 @@ export function fixVinCheckDigit(vin: string): string {
 }
 
 /**
- * 清洗输入：自动转大写，过滤非法字符，截取17位
+ * Normalize ASCII case and surrounding whitespace only. Never discard or
+ * truncate invalid characters: doing so could silently alter a real VIN.
  */
 export function sanitizeVinInput(input: string): string {
-  if (!input) return '';
-  return input
-    .toUpperCase()
-    .replace(/[^A-HJ-NPR-Z0-9]/g, '')
-    .slice(0, 17);
+  return (input || '').trim().replace(/[a-z]/g, (char) => char.toUpperCase());
+}
+
+/** Infer only an unambiguous, complete VIN token from the basename. */
+export function extractVinFromFilename(filename: string): string {
+  const basename = filename.replace(/\.[^.]+$/, '');
+  const matches = [...basename.matchAll(/(?:^|[^a-z0-9])([A-HJ-NPR-Z0-9]{17})(?![a-z0-9])/gi)];
+  return matches.length === 1 ? sanitizeVinInput(matches[0][1]) : '';
 }

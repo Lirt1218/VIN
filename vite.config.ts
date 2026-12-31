@@ -1,21 +1,45 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
-import {defineConfig} from 'vite';
+import {defineConfig, type Plugin} from 'vite';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+
+/** Generate the same portable offline asset for dev and production. */
+function standalonePage(): Plugin {
+  const html = () => {
+    const template = readFileSync(path.resolve(import.meta.dirname, 'src/standalone/template.html'), 'utf8');
+    const jszip = readFileSync(require.resolve('jszip/dist/jszip.min.js'), 'utf8');
+    const safeScript = jszip.replace(/<\/script/gi, '<\\/script');
+    return template.replace('<!-- VIN_JSZIP -->', () => '<script>' + safeScript + '</script>');
+  };
+  return {
+    name: 'vin-standalone',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        if (req.url?.split('?')[0] !== '/index_standalone.html') return next();
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.end(html());
+      });
+    },
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'index_standalone.html', source: html() });
+    },
+  };
+}
 
 export default defineConfig(() => {
   return {
-    plugins: [react(), tailwindcss()],
+    plugins: [react(), tailwindcss(), standalonePage()],
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(import.meta.dirname, '.'),
       },
     },
     server: {
-      // HMR is disabled in AI Studio via DISABLE_HMR env var.
-      // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',
-      // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
     },
   };

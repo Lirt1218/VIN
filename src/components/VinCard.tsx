@@ -174,7 +174,6 @@ export const VinCard: React.FC<VinCardProps> = ({
               type="text"
               value={item.vin}
               onChange={handleInputChange}
-              maxLength={17}
               placeholder="请输入17位 VIN"
               spellCheck={false}
               autoCapitalize="characters"
